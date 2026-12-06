@@ -88,7 +88,10 @@ body.has .empty{display:none}
 body.kiosk{overflow:hidden}
 body.kiosk .stage{position:fixed;inset:0;border-radius:0;aspect-ratio:auto;z-index:50;box-shadow:none}
 body.kiosk:not(.show-k) .stage{cursor:none}
-.kbar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:60;display:none;gap:8px;background:rgba(18,18,18,.88);padding:8px;border-radius:14px;max-width:calc(100vw - 24px);flex-wrap:wrap;justify-content:center}
+.kbar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:60;display:none;flex-direction:column;gap:6px;background:rgba(18,18,18,.88);color:#fff;padding:8px 12px;border-radius:14px;width:min(760px,calc(100vw - 24px))}
+.krow{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.kseek{display:flex;gap:10px;align-items:center;font-size:14px;color:#cfcfcf}
+.kseek input{flex:1;accent-color:var(--red);height:36px;margin:0}
 body.kiosk.show-k .kbar{display:flex}
 .kbar button{background:#2a2a2a;border-color:#454545;color:#fff}
 .kbar .big{background:var(--red);border-color:var(--red)}
@@ -159,10 +162,15 @@ body.has .none{display:none}
 </main>
 
 <div class="kbar" id="kbar">
-  <button id="kPrev" aria-label="前の動画"><svg class="ic"><use href="#i-pr"/></svg></button>
-  <button id="kPlay" class="big" aria-label="再生"></button>
-  <button id="kNext" aria-label="次の動画"><svg class="ic"><use href="#i-nx"/></svg></button>
-  <button id="kExit">全画面を終了</button>
+  <div class="kseek"><span class="num" id="ktc">0:00</span><input type="range" id="ksk" min="0" max="1000" value="0" step="1" aria-label="再生位置"><span class="num" id="ktd">0:00</span></div>
+  <div class="krow">
+    <button id="kPrev" aria-label="前の動画"><svg class="ic"><use href="#i-pr"/></svg></button>
+    <button id="kBack" class="num" aria-label="10秒戻る">−10秒</button>
+    <button id="kPlay" class="big" aria-label="再生"></button>
+    <button id="kFwd" class="num" aria-label="10秒進む">+10秒</button>
+    <button id="kNext" aria-label="次の動画"><svg class="ic"><use href="#i-nx"/></svg></button>
+    <button id="kExit">全画面を終了</button>
+  </div>
 </div>
 
 <script>
@@ -350,8 +358,9 @@ function ui(){
 }
 function tick(){
   const v=A(),d=v.duration;
-  $('#tc').textContent=fmt(cur==null?0:v.currentTime);$('#td').textContent=cur==null?'0:00':fmt(d);
-  if(!dragging)$('#sk').value=isFinite(d)&&d>0?Math.round(v.currentTime/d*1000):0;
+  const t=fmt(cur==null?0:v.currentTime),D=cur==null?'0:00':fmt(d),pos=isFinite(d)&&d>0?Math.round(v.currentTime/d*1000):0;
+  $('#tc').textContent=$('#ktc').textContent=t;$('#td').textContent=$('#ktd').textContent=D;
+  if(!dragging){$('#sk').value=pos;$('#ksk').value=pos}
 }
 
 /* ---- 全画面・スリープ防止 ---- */
@@ -369,7 +378,8 @@ function kiosk(on){
     if(fsEl()&&x){try{const p=x.call(document);if(p&&p.catch)p.catch(()=>{})}catch(e){}}
   }
 }
-function peek(){document.body.classList.add('show-k');clearTimeout(kt);kt=setTimeout(()=>document.body.classList.remove('show-k'),3000)}
+function peek(){document.body.classList.add('show-k');clearTimeout(kt);const hide=()=>{if(dragging){kt=setTimeout(hide,1000);return}document.body.classList.remove('show-k')};kt=setTimeout(hide,3000)}
+function nudge(s){const v=A();if(cur==null||!isFinite(v.duration))return;v.currentTime=Math.min(Math.max(0,v.currentTime+s),Math.max(0,v.duration-0.05));tick();peek()}
 for(const ev of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(ev,()=>{if(fsEl())fsIn=true;else if(fsIn){fsIn=false;if(document.body.classList.contains('kiosk'))kiosk(false)}});
 let wl=null;
 async function wakeOn(){try{if('wakeLock' in navigator&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}}catch(e){}}
@@ -393,10 +403,14 @@ $('#list').addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;const id=+b.closest('li').dataset.id;unlock();
   ({go:()=>show(id),up:()=>move(id,-1),dn:()=>move(id,1),rm:()=>removeItem(id)})[b.dataset.a]?.();
 });
-$('#stage').addEventListener('click',e=>{if(document.body.classList.contains('kiosk'))peek();else if(e.target.tagName==='VIDEO')toggle()});
-const sk=$('#sk');
-sk.addEventListener('input',()=>{dragging=true;const v=A();if(isFinite(v.duration))v.currentTime=sk.value/1000*v.duration;$('#tc').textContent=fmt(v.currentTime)});
-sk.addEventListener('change',()=>{dragging=false});
+let shownAtDown=false;
+$('#stage').addEventListener('pointerdown',()=>{shownAtDown=document.body.classList.contains('show-k')});
+$('#stage').addEventListener('click',e=>{if(document.body.classList.contains('kiosk')){if(shownAtDown){clearTimeout(kt);document.body.classList.remove('show-k')}else peek()}else if(e.target.tagName==='VIDEO')toggle()});
+$('#kBack').onclick=()=>nudge(-10);$('#kFwd').onclick=()=>nudge(10);
+for(const s of [$('#sk'),$('#ksk')]){
+  s.addEventListener('input',()=>{dragging=true;const v=A();if(isFinite(v.duration))v.currentTime=s.value/1000*v.duration;$('#tc').textContent=$('#ktc').textContent=fmt(v.currentTime);if(document.body.classList.contains('kiosk'))peek()});
+  for(const ev of ['change','pointerup','touchend'])s.addEventListener(ev,()=>{dragging=false;tick()});
+}
 document.addEventListener('keydown',e=>{
   if(e.target.closest('input'))return;
   const k=e.key;
@@ -407,7 +421,8 @@ document.addEventListener('keydown',e=>{
   else if(k==='Escape')kiosk(false);
   if(document.body.classList.contains('kiosk'))peek();
 });
-document.addEventListener('mousemove',()=>{if(document.body.classList.contains('kiosk'))peek()});
+let lmx=-1,lmy=-1;
+document.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse')return;const moved=Math.hypot(e.clientX-lmx,e.clientY-lmy)>4;lmx=e.clientX;lmy=e.clientY;if(moved&&document.body.classList.contains('kiosk')&&!document.body.classList.contains('show-k'))peek()});
 const st=$('#stage');
 document.addEventListener('dragover',e=>{e.preventDefault();st.classList.add('drop')});
 document.addEventListener('dragleave',e=>{if(!e.relatedTarget)st.classList.remove('drop')});
