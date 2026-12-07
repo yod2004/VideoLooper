@@ -111,11 +111,12 @@ body.kiosk.show-k .kbar{display:flex}
   </div>
   <div class="bar">
     <div class="now" id="now">動画を追加してください</div>
-    <div class="seek"><span class="num" id="tc">0:00</span><input type="range" id="sk" min="0" max="1000" value="0" step="1" aria-label="再生位置"><span class="num" id="td">0:00</span></div>
+    <div class="seek"><span class="num" id="tc">0:00</span><input type="range" id="sk" min="0" max="1000" value="0" step="1" aria-label="再生位置"><span class="num" id="td">0:00</span><span class="rt" id="rt"></span></div>
     <div class="tr">
       <button id="bPrev" aria-label="前の動画"><svg class="ic"><use href="#i-pr"/></svg></button>
       <button id="bPlay" class="big" aria-label="再生"></button>
       <button id="bNext" aria-label="次の動画"><svg class="ic"><use href="#i-nx"/></svg></button>
+      <button id="bRate" class="rtb" aria-label="この動画の再生速度">1×</button>
       <span class="sp"></span>
       <button id="bShuf" aria-pressed="false"><svg class="ic"><use href="#i-sh"/></svg><span class="lbl">シャッフル</span></button>
       <button id="bLoop" aria-pressed="true"><svg class="ic"><use href="#i-rp"/></svg><span id="lpT">全体リピート</span></button>
@@ -147,6 +148,13 @@ li.err .nm small{color:var(--red)}
 .none{padding:26px 14px;color:var(--mut);font-size:15px;margin:0}
 body.has .none{display:none}
 .note{font-size:13px;color:var(--mut);padding:12px 14px;margin:0;border-top:1px solid var(--ln)}
+.rtb{min-width:52px!important;font-size:14px;font-variant-numeric:tabular-nums}
+.rtb.on{color:var(--red);font-weight:700}
+.rt{color:var(--red);font-weight:700;font-size:13px;font-variant-numeric:tabular-nums}
+.rpop{position:fixed;z-index:80;background:var(--pan);color:var(--ink);border:1px solid var(--ln);border-radius:14px;padding:10px;box-shadow:0 12px 30px -8px rgba(0,0,0,.45);width:max-content;max-width:calc(100vw - 16px)}
+.rph{font-size:13px;color:var(--mut);margin:0 4px 8px;max-width:22em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rpb{display:flex;flex-wrap:wrap;gap:6px}
+.rpb button{min-width:58px;font-variant-numeric:tabular-nums}
 </style>
 <aside class="rd">
   <div class="rh"><h2>再生リスト</h2><span class="num" id="cnt">0本</span></div>
@@ -162,16 +170,18 @@ body.has .none{display:none}
 </main>
 
 <div class="kbar" id="kbar">
-  <div class="kseek"><span class="num" id="ktc">0:00</span><input type="range" id="ksk" min="0" max="1000" value="0" step="1" aria-label="再生位置"><span class="num" id="ktd">0:00</span></div>
+  <div class="kseek"><span class="num" id="ktc">0:00</span><input type="range" id="ksk" min="0" max="1000" value="0" step="1" aria-label="再生位置"><span class="num" id="ktd">0:00</span><span class="rt" id="krt"></span></div>
   <div class="krow">
     <button id="kPrev" aria-label="前の動画"><svg class="ic"><use href="#i-pr"/></svg></button>
     <button id="kBack" class="num" aria-label="10秒戻る">−10秒</button>
     <button id="kPlay" class="big" aria-label="再生"></button>
     <button id="kFwd" class="num" aria-label="10秒進む">+10秒</button>
     <button id="kNext" aria-label="次の動画"><svg class="ic"><use href="#i-nx"/></svg></button>
+    <button id="kRate" class="rtb" aria-label="この動画の再生速度">1×</button>
     <button id="kExit">全画面を終了</button>
   </div>
 </div>
+<div class="rpop" id="rpop" hidden><div class="rph" id="rph">再生速度</div><div class="rpb" id="rpb"></div></div>
 
 <script>
 {
@@ -189,11 +199,16 @@ const ico=n=>`<svg class="ic" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const byId=id=>items.find(x=>x.id===id);
 const ok=()=>items.filter(x=>!x.err);
 const loopAttr=()=>P.loop==='one'||(P.loop==='all'&&ok().length===1);
+const RATES=[0.5,0.75,1,1.25,1.5,2];
+let RM={};try{RM=JSON.parse(localStorage.getItem('loopPlayer.rates')||'{}')}catch(e){}
+const rlabel=r=>(+r)+'×';
+const rateOf=id=>(byId(id)||{}).rate||1;
+function setRate(v,r){r=r||1;try{v.defaultPlaybackRate=r;v.playbackRate=r;v.preservesPitch=true;v.webkitPreservesPitch=true}catch(e){}}
 
 /* ---- 追加・メタデータ取得 ---- */
 function add(files){
   const fs=[...files].filter(f=>f.type.startsWith('video/')||/\.(mp4|m4v|mov|webm|mkv|ogv|3gp)$/i.test(f.name));
-  for(const f of fs){const it={id:++seq,name:f.name,url:URL.createObjectURL(f),size:f.size,dur:NaN,err:false};items.push(it);bag.push(it.id);probe(it)}
+  for(const f of fs){const it={id:++seq,name:f.name,url:URL.createObjectURL(f),size:f.size,dur:NaN,err:false,rate:RM[f.name]||1};items.push(it);bag.push(it.id);probe(it)}
   if(!fs.length)return;
   if(cur==null){const f=ok()[0];if(f)show(f.id,{play:false,hist:false})}
   else{prepIdle();render();ui()}
@@ -229,7 +244,7 @@ function prepIdle(){
   pending=cur==null?null:computeNext();
   const v=I();
   if(pending==null||pending===cur){if(v.getAttribute('src')){v.pause();v.removeAttribute('src');delete v.dataset.id;v.load()}return}
-  if(v.dataset.id!==String(pending)){v.src=byId(pending).url;v.dataset.id=pending;v.load()}
+  const pr=rateOf(pending);if(v.dataset.id!==String(pending)){setRate(v,pr);v.src=byId(pending).url;v.dataset.id=pending;v.load()}setRate(v,pr);
 }
 
 /* ---- 再生 ---- */
@@ -249,11 +264,11 @@ function show(id,o={}){
   const play=o.play!==false,keep=o.hist!==false;
   let v,swapped=false;
   if(I().dataset.id===String(id)&&id!==cur){const old=A();act=1-act;v=A();old.pause();swapped=true}
-  else{v=A();if(v.dataset.id!==String(id)){v.src=it.url;v.dataset.id=id}}
+  else{v=A();if(v.dataset.id!==String(id)){setRate(v,it.rate);v.src=it.url;v.dataset.id=id}}
   if(keep&&cur!=null&&cur!==id){hist.push(cur);if(hist.length>300)hist.shift()}
   cur=id;bag=bag.filter(x=>x!==id);
   try{v.currentTime=0}catch(e){}
-  v.loop=loopAttr();v.muted=P.mute;
+  v.loop=loopAttr();v.muted=P.mute;setRate(v,it.rate);
   if(play)go(v);else{v.pause();playing=false;if(v.readyState>=2)markOn()}
   if(swapped&&play){pending=null;needPrep=true}else prepIdle();
   render();ui();
@@ -292,10 +307,10 @@ function veil(on){$('#veil').classList.toggle('show',on)}
 
 V.forEach(v=>{
   v.addEventListener('ended',()=>{if(v!==A())return;if(pending==null){playing=false;ui();return}show(pending)});
-  v.addEventListener('playing',()=>{if(v===A()){markOn();veil(false)}});
+  v.addEventListener('playing',()=>{if(v===A()){const r=rateOf(+v.dataset.id);if(v.playbackRate!==r)setRate(v,r);markOn();veil(false)}});
   v.addEventListener('loadeddata',()=>{if(v===A()&&!playing)markOn()});
   v.addEventListener('timeupdate',()=>{if(v===A())tick()});
-  v.addEventListener('loadedmetadata',()=>{const it=byId(+v.dataset.id);if(it&&!isFinite(it.dur)){it.dur=v.duration;render()}if(v===A())tick()});
+  v.addEventListener('loadedmetadata',()=>{setRate(v,rateOf(+v.dataset.id));const it=byId(+v.dataset.id);if(it&&!isFinite(it.dur)){it.dur=v.duration;render()}if(v===A())tick()});
   v.addEventListener('play',()=>{if(v===A()&&!playing){playing=true;ui()}});
   v.addEventListener('pause',()=>{if(v===A()&&!v.ended&&playing){playing=false;ui()}});
   v.addEventListener('error',()=>{
@@ -335,9 +350,9 @@ function clearAll(){
 /* ---- 描画 ---- */
 function render(){
   document.body.classList.toggle('has',items.length>0);
-  $('#list').innerHTML=items.map((it,i)=>`<li class="${it.id===cur?'cur':''}${it.err?' err':''}" data-id="${it.id}"><span class="ix num">${i+1}</span><button class="nm" data-a="go"><b>${esc(it.name)}</b><small class="num">${it.err?'この形式は再生できません（スキップ）':fmt(it.dur)+' · '+size(it.size)}</small></button><span class="ops"><button data-a="up" aria-label="上へ"${i?'':' disabled'}>${ico('up')}</button><button data-a="dn" aria-label="下へ"${i<items.length-1?'':' disabled'}>${ico('dn')}</button><button data-a="rm" aria-label="リストから外す">${ico('x')}</button></span></li>`).join('');
-  const n=items.length,ds=items.map(x=>x.dur).filter(isFinite),sum=ds.reduce((a,b)=>a+b,0);
-  $('#cnt').textContent=n?`${n}本 · 合計 ${fmt(sum)}${ds.length<n?' +':''}`:'0本';
+  $('#list').innerHTML=items.map((it,i)=>`<li class="${it.id===cur?'cur':''}${it.err?' err':''}" data-id="${it.id}"><span class="ix num">${i+1}</span><button class="nm" data-a="go"><b>${esc(it.name)}</b><small class="num">${it.err?'この形式は再生できません（スキップ）':fmt(it.dur)+' · '+size(it.size)}</small></button><span class="ops"><button data-a="rt" class="rtb${it.rate!==1?' on':''}" aria-label="この動画の再生速度">${rlabel(it.rate)}</button><button data-a="up" aria-label="上へ"${i?'':' disabled'}>${ico('up')}</button><button data-a="dn" aria-label="下へ"${i<items.length-1?'':' disabled'}>${ico('dn')}</button><button data-a="rm" aria-label="リストから外す">${ico('x')}</button></span></li>`).join('');
+  const n=items.length,ds=items.filter(x=>isFinite(x.dur)),sum=ds.reduce((a,x)=>a+x.dur/(x.rate||1),0);
+  $('#cnt').textContent=n?`${n}本 · 1周 ${fmt(sum)}${ds.length<n?' +':''}`:'0本';
 }
 function ui(){
   const it=byId(cur),n=items.length,i=items.indexOf(it);
@@ -355,6 +370,9 @@ function ui(){
   $('#bFit').setAttribute('aria-pressed',P.cover);
   document.body.classList.toggle('cover',P.cover);
   $('#bPrev').disabled=$('#bNext').disabled=!it;
+  const r=it?it.rate||1:1;
+  for(const id of ['#bRate','#kRate']){const b=$(id);b.textContent=rlabel(r);b.disabled=!it;b.classList.toggle('on',r!==1)}
+  $('#rt').textContent=$('#krt').textContent=r!==1?rlabel(r):'';
 }
 function tick(){
   const v=A(),d=v.duration;
@@ -378,7 +396,7 @@ function kiosk(on){
     if(fsEl()&&x){try{const p=x.call(document);if(p&&p.catch)p.catch(()=>{})}catch(e){}}
   }
 }
-function peek(){document.body.classList.add('show-k');clearTimeout(kt);const hide=()=>{if(dragging){kt=setTimeout(hide,1000);return}document.body.classList.remove('show-k')};kt=setTimeout(hide,3000)}
+function peek(){document.body.classList.add('show-k');clearTimeout(kt);const hide=()=>{if(dragging||!$('#rpop').hidden){kt=setTimeout(hide,1000);return}document.body.classList.remove('show-k')};kt=setTimeout(hide,3000)}
 function nudge(s){const v=A();if(cur==null||!isFinite(v.duration))return;v.currentTime=Math.min(Math.max(0,v.currentTime+s),Math.max(0,v.duration-0.05));tick();peek()}
 for(const ev of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(ev,()=>{if(fsEl())fsIn=true;else if(fsIn){fsIn=false;if(document.body.classList.contains('kiosk'))kiosk(false)}});
 let wl=null;
@@ -401,7 +419,7 @@ $('#bSort').onclick=()=>{items.sort((a,b)=>a.name.localeCompare(b.name,'ja',{num
 $('#bClear').onclick=clearAll;
 $('#list').addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;const id=+b.closest('li').dataset.id;unlock();
-  ({go:()=>show(id),up:()=>move(id,-1),dn:()=>move(id,1),rm:()=>removeItem(id)})[b.dataset.a]?.();
+  ({go:()=>show(id),up:()=>move(id,-1),dn:()=>move(id,1),rm:()=>removeItem(id),rt:()=>openRate(b,id)})[b.dataset.a]?.();
 });
 let shownAtDown=false;
 $('#stage').addEventListener('pointerdown',()=>{shownAtDown=document.body.classList.contains('show-k')});
@@ -411,14 +429,44 @@ for(const s of [$('#sk'),$('#ksk')]){
   s.addEventListener('input',()=>{dragging=true;const v=A();if(isFinite(v.duration))v.currentTime=s.value/1000*v.duration;$('#tc').textContent=$('#ktc').textContent=fmt(v.currentTime);if(document.body.classList.contains('kiosk'))peek()});
   for(const ev of ['change','pointerup','touchend'])s.addEventListener(ev,()=>{dragging=false;tick()});
 }
+/* ---- 再生速度（動画ごと） ---- */
+let rpId=null,rpAnchor=null;
+function openRate(anchor,id){
+  if(id==null||!byId(id))return;
+  const pop=$('#rpop');rpId=id;rpAnchor=anchor;
+  $('#rph').textContent='再生速度 · '+byId(id).name;
+  $('#rpb').innerHTML=RATES.map(r=>`<button data-r="${r}" aria-pressed="${r===rateOf(id)}">${rlabel(r)}</button>`).join('');
+  pop.hidden=false;
+  const a=anchor.getBoundingClientRect(),w=pop.offsetWidth,h=pop.offsetHeight;
+  pop.style.left=Math.max(8,Math.min(a.left+a.width/2-w/2,innerWidth-w-8))+'px';
+  pop.style.top=(a.top-h-8>=8?a.top-h-8:Math.max(8,Math.min(a.bottom+8,innerHeight-h-8)))+'px';
+  if(document.body.classList.contains('kiosk'))peek();
+}
+function closeRate(){$('#rpop').hidden=true;rpId=null;rpAnchor=null}
+function setItemRate(id,r){
+  const it=byId(id);if(!it)return;it.rate=r;
+  if(r===1)delete RM[it.name];else RM[it.name]=r;
+  try{localStorage.setItem('loopPlayer.rates',JSON.stringify(RM))}catch(e){}
+  for(const v of V)if(v.dataset.id===String(id))setRate(v,r);
+  render();ui();
+}
+for(const id of ['#bRate','#kRate'])$(id).addEventListener('click',e=>{const b=e.currentTarget;if(!$('#rpop').hidden&&rpAnchor===b){closeRate();return}openRate(b,cur)});
+$('#rpb').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||rpId==null)return;setItemRate(rpId,+b.dataset.r);closeRate();if(document.body.classList.contains('kiosk'))peek()});
+document.addEventListener('click',e=>{
+  const pop=$('#rpop');if(pop.hidden)return;
+  if(pop.contains(e.target)||(rpAnchor&&rpAnchor.isConnected&&rpAnchor.contains(e.target)))return;
+  closeRate();e.stopPropagation();e.preventDefault();
+},true);
 document.addEventListener('keydown',e=>{
   if(e.target.closest('input'))return;
   const k=e.key;
+  if(k==='Escape'&&!$('#rpop').hidden){closeRate();return}
   if(k===' '&&!e.target.closest('button')){e.preventDefault();toggle()}
   else if(k==='ArrowRight')next();else if(k==='ArrowLeft')prev();
   else if(k==='f'||k==='F')kiosk(!document.body.classList.contains('kiosk'));
   else if(k==='m'||k==='M')$('#bMute').click();
   else if(k==='Escape')kiosk(false);
+  else if((k==='<'||k==='>')&&cur!=null){const i=RATES.indexOf(rateOf(cur));setItemRate(cur,RATES[Math.min(RATES.length-1,Math.max(0,(i<0?2:i)+(k==='>'?1:-1)))])}
   if(document.body.classList.contains('kiosk'))peek();
 });
 let lmx=-1,lmy=-1;

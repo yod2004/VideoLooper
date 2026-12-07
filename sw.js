@@ -1,6 +1,6 @@
 // ループ再生プレイヤー Service Worker
 // 更新を配信するときは VERSION を書き換える（例: v2）。古いキャッシュは自動で消える。
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE = 'loop-player-' + VERSION;
 const CORE = [
   './',
